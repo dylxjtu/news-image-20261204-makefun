@@ -1,123 +1,105 @@
-from PIL import Image, ImageDraw, ImageFont
-import math
+#!/usr/bin/env python3
+"""Render v3: Inter typography + AI spot illustrations composited into cards."""
+from PIL import Image, ImageDraw, ImageFont, ImageChops
 
 W = H = 1024
-NAVY = (13, 38, 68)
-BG = (244, 246, 249)
-INK = (24, 32, 44)
-MUT = (92, 104, 122)
-FB = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FR = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+FD = "fonts/extras/ttf/"
+def F(name, size):
+    return ImageFont.truetype(FD + name, size)
 
-def font(path, size): return ImageFont.truetype(path, size)
+NAVY = (16, 32, 54); INK = (24, 28, 36); GRAY = (96, 104, 116)
+BG = (247, 244, 238); CARD = (255, 255, 255); RED = (200, 52, 44)
+
+sheet = Image.open("icons.png").convert("RGB")
+sw, sh = sheet.size
+tiles = []
+for r in range(3):
+    for c in range(2):
+        cell = sheet.crop((c*sw//2, r*sh//3, (c+1)*sw//2, (r+1)*sh//3))
+        bg = Image.new("RGB", cell.size, (255, 255, 255))
+        bbox = ImageChops.difference(cell, bg).getbbox()
+        pad = 18
+        bbox = (max(0, bbox[0]-pad), max(0, bbox[1]-pad), min(cell.size[0], bbox[2]+pad), min(cell.size[1], bbox[3]+pad))
+        tiles.append(cell.crop(bbox))
 
 img = Image.new("RGB", (W, H), BG)
 d = ImageDraw.Draw(img)
 
-# header
-d.rectangle([0, 0, W, 158], fill=NAVY)
-# globe icon
-cx, cy, r = 84, 79, 46
-d.ellipse([cx-r, cy-r, cx+r, cy+r], outline=(255,255,255), width=5)
-d.ellipse([cx-r*0.45, cy-r, cx+r*0.45, cy+r], outline=(255,255,255), width=3)
-d.line([cx-r, cy, cx+r, cy], fill=(255,255,255), width=3)
-d.arc([cx-r, cy-r*0.75, cx+r, cy+r*0.1], 0, 180, fill=(255,255,255), width=3)
-d.text((150, 30), "FRIDAY 4 DECEMBER 2026", font=font(FB, 44), fill=(255,255,255))
-d.text((152, 92), "THE DAY IN WORLD NEWS", font=font(FR, 30), fill=(160, 190, 225))
-d.rectangle([0, 158, W, 166], fill=(214, 48, 49))
+def tracked(text, font, tracking):
+    return sum(d.textlength(ch, font=font) + tracking for ch in text) - tracking
 
-panels = [
-    ("EUROPE · WAR", (214,48,49), "Russian strikes hit Kyiv",
-     "Mall and German embassy damaged; Rubio warns the war must not widen", "war"),
-    ("USA · TECH", (38,120,200), "Nvidia chief faces Senate",
-     "Jensen Huang questioned over China chip exports", "chip"),
-    ("CLIMATE · WORLD", (232,126,34), "Super El Niño into 2027",
-     "WMO warns extreme weather risk will persist", "climate"),
-    ("ASIA · DIPLOMACY", (39,174,96), "Kim Jong Un in Beijing",
-     "North Korea's leader meets Xi Jinping on state visit", "diplo"),
-    ("MIDDLE EAST · ENERGY", (142,68,173), "Hormuz standoff",
-     "Iran vows to break blockade; oil slips about $2", "oil"),
-    ("INDIA · POLITICS", (22,160,160), "Women's reservation passed",
-     "Parliament backs 33% of seats for women", "india"),
-]
+def draw_tracked(x, y, text, font, fill, tracking, center=False):
+    if center:
+        x -= tracked(text, font, tracking) / 2
+    cx = x
+    for ch in text:
+        d.text((cx, y), ch, font=font, fill=fill)
+        cx += d.textlength(ch, font=font) + tracking
 
-def wrap(text, f, maxw):
+def wrap(text, font, maxw):
     words, lines, cur = text.split(), [], ""
     for w in words:
         t = (cur + " " + w).strip()
-        if d.textlength(t, font=f) <= maxw: cur = t
-        else: lines.append(cur); cur = w
+        if d.textlength(t, font=font) <= maxw:
+            cur = t
+        else:
+            lines.append(cur); cur = w
     if cur: lines.append(cur)
     return lines
 
-def icon(kind, x, y, s, color):
-    # simple flat glyphs inside a 96x96 box at (x,y)
-    if kind == "war":
-        d.rectangle([x+14, y+38, x+82, y+88], fill=color)
-        for wx in (24, 44, 64):
-            for wy in (48, 66):
-                d.rectangle([x+wx, y+wy, x+wx+9, y+wy+10], fill=(255,255,255))
-        d.polygon([(x+66,y+6),(x+90,y+30),(x+74,y+34),(x+84,y+48),(x+64,y+40),(x+58,y+22)], fill=(250,180,40))
-    elif kind == "chip":
-        d.rounded_rectangle([x+24,y+24,x+72,y+72], 8, fill=color)
-        d.rounded_rectangle([x+38,y+38,x+58,y+58], 4, fill=(255,255,255))
-        for i in range(4):
-            p = x+30+i*12
-            d.line([p,y+24,p,y+12], fill=color, width=5); d.line([p,y+72,p,y+84], fill=color, width=5)
-            p = y+30+i*12
-            d.line([x+24,p,x+12,p], fill=color, width=5); d.line([x+72,p,x+84,p], fill=color, width=5)
-    elif kind == "climate":
-        # thermometer: stem with white inner column, filled bulb, heat waves
-        d.rounded_rectangle([x+40,y+6,x+56,y+64], 8, fill=color)
-        d.rounded_rectangle([x+45,y+14,x+51,y+60], 3, fill=(255,255,255))
-        d.ellipse([x+30,y+56,x+66,y+92], fill=color)
-        d.ellipse([x+40,y+66,x+56,y+82], fill=(255,255,255))
-        for wx in (14, 74):
-            pts = [(x+wx+3*math.sin(i/2.2), y+20+i*4) for i in range(12)]
-            d.line(pts, fill=color, width=4)
-    elif kind == "diplo":
-        d.line([x+28,y+88,x+28,y+14], fill=color, width=6)
-        d.polygon([(x+28,y+14),(x+58,y+24),(x+28,y+36)], fill=color)
-        d.line([x+68,y+88,x+68,y+14], fill=color, width=6)
-        d.polygon([(x+68,y+14),(x+38,y+24),(x+68,y+36)], fill=(250,180,40))
-        d.ellipse([x+36,y+56,x+60,y+80], fill=color)
-    elif kind == "oil":
-        d.polygon([(x+48,y+8),(x+70,y+46),(x+62,y+78),(x+34,y+78),(x+26,y+46)], fill=color)
-        d.ellipse([x+26,y+40,x+70,y+84], fill=color)
-        d.ellipse([x+38,y+52,x+50,y+66], fill=(255,255,255))
-        pts = [(x+6+i*4, y+90-5*math.sin(i/3.0)) for i in range(22)]
-        d.line(pts, fill=color, width=5)
-    elif kind == "india":
-        d.arc([x+22,y+16,x+74,y+64], 180, 360, fill=color, width=9)
-        d.rectangle([x+14,y+58,x+82,y+66], fill=color)
-        for i in range(4):
-            px = x+22+i*16
-            d.rectangle([px,y+70,px+8,y+86], fill=color)
-        d.rectangle([x+12,y+88,x+84,y+94], fill=color)
+d.rectangle([0, 0, W, 196], fill=NAVY)
+d.rectangle([0, 196, W, 204], fill=RED)
+draw_tracked(W/2, 34, "FRIDAY · 4 DECEMBER 2026", F("Inter-Bold.ttf", 52), (255,255,255), 2, center=True)
+draw_tracked(W/2, 108, "THE DAY IN WORLD NEWS", F("Inter-SemiBold.ttf", 27), (168, 188, 216), 8, center=True)
+draw_tracked(W/2, 150, "SIX STORIES THAT MOVED THE WORLD TODAY", F("Inter-Medium.ttf", 16), (120, 142, 172), 4, center=True)
 
-mx, my = 36, 190
-pw, ph = (W - 2*mx - 24)//2, 240
-for i, (tag, color, head, sub, kind) in enumerate(panels):
-    x = mx + (i % 2) * (pw + 24)
-    y = my + (i // 2) * (ph + 20)
-    d.rounded_rectangle([x+3, y+5, x+pw+3, y+ph+5], 18, fill=(226,231,240))
-    d.rounded_rectangle([x, y, x+pw, y+ph], 18, fill=(255,255,255), outline=(220,226,235), width=2)
-    d.rounded_rectangle([x, y, x+pw, y+44], 18, fill=color)
-    d.rectangle([x, y+26, x+pw, y+44], fill=color)
-    d.text((x+20, y+9), tag, font=font(FB, 23), fill=(255,255,255))
-    icon(kind, x+18, y+62, 96, color)
-    hx = x + 132
-    lines = wrap(head, font(FB, 31), pw - 152)
-    ly = y + 64
-    for ln in lines[:3]:
-        d.text((hx, ly), ln, font=font(FB, 31), fill=INK); ly += 38
-    ly += 6
-    for ln in wrap(sub, font(FR, 21), pw - 152)[:4]:
-        d.text((hx, ly), ln, font=font(FR, 21), fill=MUT); ly += 27
+panels = [
+    ("EUROPE · WAR", RED, "Kyiv struck overnight",
+     "Missiles hit the capital; German embassy damaged, 4 killed."),
+    ("USA · TECH", (38, 92, 168), "Nvidia chief grilled",
+     "Jensen Huang faces a Senate hearing on China chip exports."),
+    ("CLIMATE · WORLD", (214, 120, 30), "Super El Niño warning",
+     "The WMO warns the warming may persist into 2027."),
+    ("ASIA · DIPLOMACY", (24, 128, 92), "Kim visits Beijing",
+     "North Korea's leader meets Xi Jinping for talks."),
+    ("MIDDLE EAST · ENERGY", (140, 84, 20), "Hormuz standoff eases",
+     "Iran vows to break the blockade; oil slips about $2."),
+    ("INDIA · POLITICS", (128, 52, 140), "Women's quota passed",
+     "Parliament backs 33% of seats for women."),
+]
 
-fy = my + 3*(ph+20) + 4
-d.text((mx, fy), "War, tech, climate, diplomacy, energy and democracy — six stories that shaped the day.",
-       font=font(FR, 22), fill=MUT)
+mx, my, gx, gy = 44, 228, 24, 16
+cw = (W - 2*mx - gx) / 2
+ch = 226
+for i, (label, color, head, body) in enumerate(panels):
+    col, row = i % 2, i // 2
+    x0 = mx + col*(cw+gx); y0 = my + row*(ch+gy)
+    x1, y1 = x0+cw, y0+ch
+    d.rounded_rectangle([x0+3, y0+5, x1+3, y1+5], 14, fill=(228, 222, 210))
+    d.rounded_rectangle([x0, y0, x1, y1], 14, fill=CARD)
+    d.rounded_rectangle([x0, y0, x1, y0+10], 5, fill=color)
+    d.rectangle([x0, y0+5, x1, y0+10], fill=color)
+    draw_tracked(x0+26, y0+24, label, F("Inter-Bold.ttf", 17), color, 3)
+    # illustration right
+    tile = tiles[i]
+    box_w, box_h = 158, 160
+    tw, th = tile.size
+    scale = min(box_w/tw, box_h/th)
+    nw, nh = int(tw*scale), int(th*scale)
+    t = tile.resize((nw, nh), Image.LANCZOS)
+    img.paste(t, (int(x1-22-nw), int(y0+46+(box_h-nh)/2)))
+    textw = cw - 52 - box_w - 14
+    hy = y0+54
+    for ln in wrap(head, F("Inter-Bold.ttf", 27), textw):
+        d.text((x0+26, hy), ln, font=F("Inter-Bold.ttf", 27), fill=INK); hy += 34
+    by = hy + 4
+    for ln in wrap(body, F("Inter-Regular.ttf", 18), textw):
+        d.text((x0+26, by), ln, font=F("Inter-Regular.ttf", 18), fill=GRAY); by += 24
 
-img.save("/home/hatch/workspace/makefun/news-image/entry/entry.png", optimize=True)
-print("saved")
+fy = my + 3*(ch+gy) + 6
+d.line([mx, fy, W-mx, fy], fill=(210, 204, 190), width=2)
+draw_tracked(W/2, fy+16, "WAR IN EUROPE · AI UNDER SCRUTINY · A WARMING PLANET · DIPLOMACY IN ASIA", F("Inter-SemiBold.ttf", 17), INK, 2, center=True)
+draw_tracked(W/2, fy+46, "Compiled from the day's wire reports · Friday 4 December 2026", F("Inter-Regular.ttf", 16), GRAY, 1, center=True)
+
+img.save("entry.png")
+print("saved entry.png")
